@@ -1,4 +1,3 @@
-# 1. Base Setup (Builder)
 FROM debian:trixie AS builder
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -8,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # (they are dlopen'ed at runtime), so each one also becomes a runtime
 # dependency in the DEBIAN control file below.
 RUN apt update && apt install -y \
-    gcc g++ git build-essential pkg-config cmake curl ninja-build \
+    git build-essential pkg-config cmake curl ninja-build \
     libsdl2-dev libsdl2-net-dev libfluidsynth-dev \
     libslirp-dev libopusfile-dev libasound2-dev libgl1-mesa-dev \
     libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
@@ -18,6 +17,39 @@ RUN apt update && apt install -y \
     zip unzip tar autoconf autoconf-archive automake libtool gettext \
     perl bison flex python3-venv python3-pip python3-jinja2 gperf \
     && rm -rf /var/lib/apt/lists/*
+
+# GCC 16 / G++ 16 (16.2.0-3) for the build. GCC 16 is the first release
+# to enable the full Zen 5 AVX-512 feature set (AVX512_BMM, AVX512_VNNI,
+# AVX-VNNI, ...) for -march=znver5 and to use masked AVX-512 vector epilogues
+# in auto-vectorization on znver5.
+#
+# Not in trixie nor trixie-backports — only in forky (testing). Add forky as
+# a second suite and install ONLY the pinned compiler family. The
+# exact-version deps (cpp-16, libcc1-0, libgcc-16-dev, libstdc++-16-dev, ...)
+# come from forky; every other dep is already satisfied by the trixie
+# build-essential install above, so trixie's glibc/binutils are NOT bumped.
+# Only the GCC-16 runtime support libs (libgcc-s1, libstdc++6, ...) are
+# upgraded — builder-only: the final binaries statically link
+# libgcc/libstdc++ (LDFLAGS below) and none of that ever lands in the debs.
+#
+# NOTE: installed by plain name + explicit version pin. apt on trixie
+# rejects the `forky/gcc-16` release-qualified syntax ("E: Unable to locate
+# package forky") — verified empirically.
+RUN printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: forky\nComponents: main\n' \
+      > /etc/apt/sources.list.d/forky.sources \
+    && apt update \
+    && apt install -y --no-install-recommends gcc-16>=16.2.0-3 g++-16>=16.2.0-3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Make the unversioned compiler names point at GCC 16. On trixie
+# /usr/bin/gcc and /usr/bin/g++ are plain symlinks (from the default gcc-14
+# toolchain pulled in by build-essential), NOT update-alternatives links —
+# so re-point the symlinks. cc/c++ resolve through them.
+RUN ln -sf /usr/bin/gcc-16 /usr/bin/gcc \
+    && ln -sf /usr/bin/g++-16 /usr/bin/g++ \
+    && gcc --version | head -1 \
+    && g++ --version | head -1
+
 
 # Zen 5 tuned flags. CFLAGS/LDFLAGS reach the AUTOTOOLS-based vcpkg ports
 # (alsa, opus, speexdsp, ...); CMake-based ports (fluidsynth, sdl2,
